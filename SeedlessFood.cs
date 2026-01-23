@@ -6,10 +6,11 @@
 
 using Newtonsoft.Json;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace Oxide.Plugins
 {
-    [Info("Seedless Food", "VisEntities", "1.0.2")]
+    [Info("Seedless Food", "VisEntities", "1.0.3")]
     [Description("Prevents seeds from being produced when players eat fruits or vegetables.")]
 
     public class SeedlessFood : RustPlugin
@@ -19,6 +20,7 @@ namespace Oxide.Plugins
         private static SeedlessFood _plugin;
         private static Configuration _config;
         private HashSet<ulong> _playersConsuming = new HashSet<ulong>();
+        private Dictionary<ulong, Vector3> _consumingPositions = new Dictionary<ulong, Vector3>();
 
         #endregion Fields
 
@@ -63,6 +65,9 @@ namespace Oxide.Plugins
             if (string.Compare(_config.Version, "1.0.0") < 0)
                 _config = defaultConfig;
 
+            if (string.Compare(_config.Version, "1.0.3") < 0)
+                _config.BlockSeedsFrom = defaultConfig.BlockSeedsFrom;
+
             PrintWarning("Config update complete! Updated from version " + _config.Version + " to " + Version.ToString());
             _config.Version = Version.ToString();
         }
@@ -98,7 +103,12 @@ namespace Oxide.Plugins
 
         private void Unload()
         {
-            _playersConsuming?.Clear();
+            if (_playersConsuming != null)
+                _playersConsuming.Clear();
+
+            if (_consumingPositions != null)
+                _consumingPositions.Clear();
+
             _config = null;
             _plugin = null;
         }
@@ -113,10 +123,12 @@ namespace Oxide.Plugins
                 if (_config.BlockSeedsFrom.Contains(item.info.shortname))
                 {
                     _playersConsuming.Add(player.userID);
+                    _consumingPositions[player.userID] = player.transform.position;
 
                     NextTick(() =>
                     {
                         _playersConsuming.Remove(player.userID);
+                        _consumingPositions.Remove(player.userID);
                     });
                 }
             }
@@ -130,7 +142,7 @@ namespace Oxide.Plugins
             BasePlayer player = container.GetOwnerPlayer();
             if (player == null)
                 return null;
-
+   
             if (!_playersConsuming.Contains(player.userID))
                 return null;
 
@@ -140,6 +152,31 @@ namespace Oxide.Plugins
 
             item.Remove();
             return ItemContainer.CanAcceptResult.CannotAccept;
+        }
+
+        private void OnEntitySpawned(DroppedItem droppedItem)
+        {
+            if (droppedItem == null || droppedItem.item == null)
+                return;
+
+            if (!droppedItem.item.info.shortname.StartsWith("seed."))
+                return;
+
+            string foodName = droppedItem.item.info.shortname.Substring(5);
+            if (!_config.BlockSeedsFrom.Contains(foodName))
+                return;
+
+            Vector3 seedPosition = droppedItem.transform.position;
+
+            foreach (var kvp in _consumingPositions)
+            {
+                if (Vector3.Distance(seedPosition, kvp.Value) < 3f)
+                {
+                    droppedItem.item.Remove();
+                    droppedItem.Kill();
+                    return;
+                }
+            }
         }
 
         #endregion Oxide Hooks
