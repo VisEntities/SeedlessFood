@@ -1,7 +1,7 @@
 /*
- * Copyright (C) 2024 Game4Freak.io
- * This mod is provided under the Game4Freak EULA.
- * Full legal terms can be found at https://game4freak.io/eula/
+ * Copyright (c) 2026 Game4Freak.io. All rights reserved.
+ * Licensed under the Game4Freak End User License Agreement (EULA).
+ * https://game4freak.io/eula/
  */
 
 using Newtonsoft.Json;
@@ -10,8 +10,8 @@ using UnityEngine;
 
 namespace Oxide.Plugins
 {
-    [Info("Seedless Food", "VisEntities", "1.0.3")]
-    [Description("Prevents seeds from being produced when players eat fruits or vegetables.")]
+    [Info("Seedless Food", "VisEntities", "1.0.4")]
+    [Description("Prevents seeds from being produced when players eat or extract fruits and vegetables.")]
 
     public class SeedlessFood : RustPlugin
     {
@@ -33,6 +33,9 @@ namespace Oxide.Plugins
 
             [JsonProperty("Block Seeds From (shortnames)")]
             public List<string> BlockSeedsFrom { get; set; }
+
+            [JsonProperty("Block Seed Extraction")]
+            public bool BlockSeedExtraction { get; set; }
         }
 
         protected override void LoadConfig()
@@ -88,7 +91,8 @@ namespace Oxide.Plugins
                     "white.berry",
                     "yellow.berry",
                     "red.berry"
-                }
+                },
+                BlockSeedExtraction = true
             };
         }
 
@@ -113,10 +117,10 @@ namespace Oxide.Plugins
             _plugin = null;
         }
 
-        private void OnItemAction(Item item, string action, BasePlayer player)
+        private object OnItemAction(Item item, string action, BasePlayer player)
         {
             if (player == null || item == null)
-                return;
+                return null;
 
             if (action == "consume")
             {
@@ -131,7 +135,17 @@ namespace Oxide.Plugins
                         _consumingPositions.Remove(player.userID);
                     });
                 }
+
+                return null;
             }
+
+            if (action == "extract" && _config.BlockSeedExtraction && _config.BlockSeedsFrom.Contains(item.info.shortname))
+            {
+                SendReplyLocalized(player, Lang.Info_SeedExtractionBlocked);
+                return true;
+            }
+
+            return null;
         }
 
         private object CanAcceptItem(ItemContainer container, Item item, int targetPos)
@@ -180,5 +194,46 @@ namespace Oxide.Plugins
         }
 
         #endregion Oxide Hooks
+
+        #region Localization
+
+        private class Lang
+        {
+            public const string Info_SeedExtractionBlocked = "Info.SeedExtractionBlocked";
+        }
+
+        protected override void LoadDefaultMessages()
+        {
+            lang.RegisterMessages(new Dictionary<string, string>
+            {
+                [Lang.Info_SeedExtractionBlocked] = "Extracting seeds from food is disabled on this server.",
+            }, this, "en");
+        }
+
+        private static string GetLangText(BasePlayer player, string messageKey, params object[] args)
+        {
+            string userId;
+            if (player != null)
+                userId = player.UserIDString;
+            else
+                userId = null;
+
+            string message = _plugin.lang.GetMessage(messageKey, _plugin, userId);
+
+            if (args.Length > 0)
+                message = string.Format(message, args);
+
+            return message;
+        }
+
+        public static void SendReplyLocalized(BasePlayer player, string messageKey, params object[] args)
+        {
+            string message = GetLangText(player, messageKey, args);
+
+            if (!string.IsNullOrWhiteSpace(message))
+                _plugin.SendReply(player, message);
+        }
+
+        #endregion Localization
     }
 }
