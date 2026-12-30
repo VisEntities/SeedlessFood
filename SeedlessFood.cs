@@ -11,7 +11,7 @@ using UnityEngine;
 namespace Oxide.Plugins
 {
     [Info("Seedless Food", "VisEntities", "1.0.5")]
-    [Description("Prevents seeds from being produced when players eat, extract, or pick fruits and vegetables.")]
+    [Description("Stops players from getting seeds when they eat, extract, or pick food.")]
 
     public class SeedlessFood : RustPlugin
     {
