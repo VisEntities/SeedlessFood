@@ -10,8 +10,8 @@ using UnityEngine;
 
 namespace Oxide.Plugins
 {
-    [Info("Seedless Food", "VisEntities", "1.0.4")]
-    [Description("Prevents seeds from being produced when players eat or extract fruits and vegetables.")]
+    [Info("Seedless Food", "VisEntities", "1.0.5")]
+    [Description("Prevents seeds from being produced when players eat, extract, or pick fruits and vegetables.")]
 
     public class SeedlessFood : RustPlugin
     {
@@ -31,11 +31,14 @@ namespace Oxide.Plugins
             [JsonProperty("Version")]
             public string Version { get; set; }
 
-            [JsonProperty("Block Seeds From (shortnames)")]
+            [JsonProperty("Block Seeds From (item shortnames)")]
             public List<string> BlockSeedsFrom { get; set; }
 
-            [JsonProperty("Block Seed Extraction")]
-            public bool BlockSeedExtraction { get; set; }
+            [JsonProperty("Block Seeds When Extracting")]
+            public bool BlockSeedsWhenExtracting { get; set; }
+
+            [JsonProperty("Block Seeds When Picking")]
+            public bool BlockSeedsWhenPicking { get; set; }
         }
 
         protected override void LoadConfig()
@@ -71,6 +74,13 @@ namespace Oxide.Plugins
             if (string.Compare(_config.Version, "1.0.3") < 0)
                 _config.BlockSeedsFrom = defaultConfig.BlockSeedsFrom;
 
+            if (string.Compare(_config.Version, "1.0.5") < 0)
+            {
+                _config.BlockSeedsFrom = defaultConfig.BlockSeedsFrom;
+                _config.BlockSeedsWhenExtracting = defaultConfig.BlockSeedsWhenExtracting;
+                _config.BlockSeedsWhenPicking = defaultConfig.BlockSeedsWhenPicking;
+            }
+
             PrintWarning("Config update complete! Updated from version " + _config.Version + " to " + Version.ToString());
             _config.Version = Version.ToString();
         }
@@ -92,7 +102,8 @@ namespace Oxide.Plugins
                     "yellow.berry",
                     "red.berry"
                 },
-                BlockSeedExtraction = true
+                BlockSeedsWhenExtracting = true,
+                BlockSeedsWhenPicking = true
             };
         }
 
@@ -125,25 +136,57 @@ namespace Oxide.Plugins
             if (action == "consume")
             {
                 if (_config.BlockSeedsFrom.Contains(item.info.shortname))
-                {
-                    _playersConsuming.Add(player.userID);
-                    _consumingPositions[player.userID] = player.transform.position;
-
-                    NextTick(() =>
-                    {
-                        _playersConsuming.Remove(player.userID);
-                        _consumingPositions.Remove(player.userID);
-                    });
-                }
+                    MarkConsuming(player);
 
                 return null;
             }
 
-            if (action == "extract" && _config.BlockSeedExtraction && _config.BlockSeedsFrom.Contains(item.info.shortname))
+            if (action == "extract" && _config.BlockSeedsWhenExtracting &&_config.BlockSeedsFrom.Contains(item.info.shortname))
             {
                 SendReplyLocalized(player, Lang.Info_SeedExtractionBlocked);
                 return true;
             }
+
+            return null;
+        }
+
+        private object OnCollectiblePickup(CollectibleEntity collectible, BasePlayer player, bool eat)
+        {
+            if (collectible == null || collectible.itemList == null)
+                return null;
+
+            if (eat && player != null)
+            {
+                foreach (ItemAmount itemAmount in collectible.itemList)
+                {
+                    if (itemAmount.itemDef != null && _config.BlockSeedsFrom.Contains(itemAmount.itemDef.shortname))
+                    {
+                        MarkConsuming(player);
+                        break;
+                    }
+                }
+            }
+
+            if (_config.BlockSeedsWhenPicking)
+                collectible.itemList = System.Array.FindAll(collectible.itemList, itemAmount => !IsBlockedSeed(itemAmount.itemDef));
+
+            return null;
+        }
+
+        private void OnGrowableGather(GrowableEntity growable, BasePlayer player, bool eat)
+        {
+            if (!eat || growable == null || player == null || growable.Properties == null)
+                return;
+
+            ItemDefinition fruit = growable.Properties.pickupItem;
+            if (fruit != null && _config.BlockSeedsFrom.Contains(fruit.shortname))
+                MarkConsuming(player);
+        }
+
+        private object OnRandomItemAward(RandomItemDispenser dispenser, RandomItemDispenser.RandomItemChance itemChance, BasePlayer player, Vector3 position)
+        {
+            if (_config.BlockSeedsWhenPicking && IsBlockedSeed(itemChance.Item))
+                return true;
 
             return null;
         }
@@ -194,6 +237,32 @@ namespace Oxide.Plugins
         }
 
         #endregion Oxide Hooks
+
+        #region Helpers
+
+        private void MarkConsuming(BasePlayer player)
+        {
+            ulong userId = player.userID;
+
+            _playersConsuming.Add(userId);
+            _consumingPositions[userId] = player.transform.position;
+
+            NextTick(() =>
+            {
+                _playersConsuming.Remove(userId);
+                _consumingPositions.Remove(userId);
+            });
+        }
+
+        private static bool IsBlockedSeed(ItemDefinition itemDef)
+        {
+            if (itemDef == null || !itemDef.shortname.StartsWith("seed."))
+                return false;
+
+            return _config.BlockSeedsFrom.Contains(itemDef.shortname.Substring(5));
+        }
+
+        #endregion Helpers
 
         #region Localization
 
